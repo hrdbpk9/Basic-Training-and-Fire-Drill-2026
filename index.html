@@ -863,10 +863,20 @@ function tableHtml(it,contd,rows){
   return '<div class="blk"><h3>'+it.title+(contd?' (ต่อ)':'')+'<small>'+(it.subCls?'<span class="badge '+it.subCls+'">'+esc(it.sub)+'</span>':esc(it.sub))+'</small></h3><div class="tw" style="border-radius:8px"><table class="tbl" style="table-layout:fixed">'+colg+head+body+'</table></div></div>';
 }
 /* ---------- target group management (Admin) ---------- */
-function tgPost(fields){
+function tgPost(fields,check){
   if(!CFG.gas){ $('#tgMsg').innerHTML='<div class="msg err">ยังไม่ได้ตั้งค่า GAS_URL</div>'; return false; }
   try{ gasPost(Object.assign({action:'target',code:sessionStorage.getItem('admc')||''},fields)); }catch(e){ $('#tgMsg').innerHTML='<div class="msg err">'+esc(e.message)+'</div>'; return false; }
-  setTimeout(refresh,2500); setTimeout(refresh,6000); return true;
+  verifyTgt(check); return true;
+}
+async function verifyTgt(check){            // confirm the change really reached the Google Sheet
+  const m=$('#tgMsg'); m.innerHTML='<div class="msg warn"><span class="spin" style="border-color:rgba(122,79,14,.3);border-top-color:#7A4F0E"></span>กำลังบันทึกลงชีต…</div>';
+  let ok=false;
+  for(let i=0;i<6&&!ok;i++){
+    await sleep(i===0?1800:2200);
+    try{ const t=parseTargets(await fetchSheet('Targets')); if(check(t)) ok=true; }catch(_){}
+  }
+  if(ok){ m.innerHTML='<div class="msg ok">✓ บันทึกลงชีตเรียบร้อย</div>'; setTimeout(()=>{ if(m.textContent.indexOf('บันทึกลงชีตเรียบร้อย')>=0) m.innerHTML=''; },4000); }
+  else { m.innerHTML='<div class="msg err">✕ ไม่พบการเปลี่ยนแปลงในแท็บ Targets ของ Google Sheet — รายการนี้จะหายเมื่อรีเฟรช<br>สาเหตุที่พบบ่อย: ยังไม่ได้วาง Code.gs ฉบับล่าสุดแล้ว Deploy เป็น New version (Manage deployments > Edit > New version) หรือรหัส Admin ไม่ตรงกับ ADMIN_CODE ใน Code.gs</div>'; refresh(); }
 }
 function renderTargets(){
   const dl=(id,arr)=>{$(id).innerHTML=[...new Set(arr.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'th')).map(x=>'<option value="'+esc(x)+'">').join('');};
@@ -883,7 +893,7 @@ function renderTgRes(){
   box.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>{
     const e=BYID.get(b.dataset.rm.toLowerCase()); if(!e) return;
     if(!confirm('ลบ '+e.name+' ('+e.id+') ออกจากกลุ่มเป้าหมาย?'+(REG.has(e.id)?'\n(คนนี้ลงทะเบียนไว้แล้ว จะไม่ถูกนับอีก)':''))) return;
-    if(!tgPost({op:'remove',id:e.id})) return;
+    if(!tgPost({op:'remove',id:e.id},t=>e.added?!t.add.has(e.id.toLowerCase()):t.remove.has(e.id.toLowerCase()))) return;
     if(e.added) TGT.add.delete(e.id.toLowerCase()); else TGT.remove.add(e.id.toLowerCase());
     rebuildEmps(); REG=new Map([...REG].filter(([k])=>BYID.has(k.toLowerCase()))); renderTargets(); renderDash(); renderAdmin();
   });
@@ -894,7 +904,7 @@ function renderTgChg(){
   const row=(e,kind)=>'<tr><td>'+(kind==='rm'?'<span class="badge fail">ลบออก</span>':'<span class="badge pass">เพิ่มเข้า</span>')+'</td><td>'+esc(e.id)+'</td><td>'+esc(e.name)+(e.isNew?' <span class="badge new">ใหม่ 2569</span>':'')+'</td><td>'+esc(e.dept)+'</td><td class="r"><button class="btn ghost sm" data-un="'+esc(e.id)+'" data-k="'+kind+'">'+(kind==='rm'?'คืนค่า':'ยกเลิกการเพิ่ม')+'</button></td></tr>';
   $('#tgChg').innerHTML='<div class="tw"><table class="tbl"><thead><tr><th>สถานะ</th><th>รหัส</th><th>ชื่อ-สกุล</th><th>แผนก</th><th></th></tr></thead><tbody>'+rm.map(e=>row(e,'rm')).join('')+ad.map(e=>row(e,'ad')).join('')+'</tbody></table></div>';
   $('#tgChg').querySelectorAll('[data-un]').forEach(b=>b.onclick=()=>{
-    const id=b.dataset.un; if(!tgPost({op:b.dataset.k==='rm'?'restore':'remove',id})) return;
+    const id=b.dataset.un, isRm=b.dataset.k==='rm'; if(!tgPost({op:isRm?'restore':'remove',id},t=>isRm?!t.remove.has(id.toLowerCase()):!t.add.has(id.toLowerCase()))) return;
     if(b.dataset.k==='rm') TGT.remove.delete(id.toLowerCase()); else TGT.add.delete(id.toLowerCase());
     rebuildEmps(); renderTargets(); renderDash(); renderAdmin();
   });
@@ -905,10 +915,10 @@ $('#tgAdd').onclick=()=>{
   if(!id||!name||!dept){ m.innerHTML='<div class="msg err">กรุณากรอก รหัสพนักงาน, ชื่อ-สกุล และ แผนก</div>'; return; }
   if(BYID.has(id.toLowerCase())){ m.innerHTML='<div class="msg err">รหัส '+esc(id)+' อยู่ในกลุ่มเป้าหมายแล้ว</div>'; return; }
   if(TGT.remove.has(id.toLowerCase())){ m.innerHTML='<div class="msg err">รหัส '+esc(id)+' ถูกลบไว้ — ใช้ปุ่ม “คืนค่า” ในรายการที่แก้ไขไว้ด้านล่างแทน</div>'; return; }
-  if(!tgPost({op:'add',id,name,pos,dept,line,isnew:isNew?'1':'0'})) return;
+  if(!tgPost({op:'add',id,name,pos,dept,line,isnew:isNew?'1':'0'},t=>t.add.has(id.toLowerCase()))) return;
   TGT.add.set(id.toLowerCase(),{id,name,pos,dept,line,isNew}); rebuildEmps();
   ['#tgId','#tgName','#tgPos','#tgDept','#tgLine'].forEach(x=>$(x).value=''); $('#tgNew').checked=false;
-  m.innerHTML='<div class="msg ok">เพิ่ม '+esc(name)+' เรียบร้อย</div>'; renderTargets(); renderDash(); renderAdmin();
+  renderTargets(); renderDash(); renderAdmin();
 };
 
 function renderAdmin(){
