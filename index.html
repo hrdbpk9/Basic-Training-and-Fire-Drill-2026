@@ -864,6 +864,10 @@ function tableHtml(it,contd,rows){
 }
 /* ---------- target group management (Admin) ---------- */
 function tgPost(fields,check){
+  if(!sessionStorage.getItem('admc')){      // logged in before this version → ask the code once more
+    pwAsk('ยืนยันรหัส Admin','ใส่รหัสอีกครั้งเพื่อบันทึกการเปลี่ยนแปลงกลุ่มเป้าหมาย',c=>{sessionStorage.setItem('admc',c);$('#tgMsg').innerHTML='<div class="msg ok">ยืนยันรหัสแล้ว — กดทำรายการอีกครั้ง</div>';},()=>{});
+    return false;
+  }
   if(!CFG.gas){ $('#tgMsg').innerHTML='<div class="msg err">ยังไม่ได้ตั้งค่า GAS_URL</div>'; return false; }
   try{ gasPost(Object.assign({action:'target',code:sessionStorage.getItem('admc')||''},fields)); }catch(e){ $('#tgMsg').innerHTML='<div class="msg err">'+esc(e.message)+'</div>'; return false; }
   verifyTgt(check); return true;
